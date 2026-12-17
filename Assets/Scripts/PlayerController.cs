@@ -8,16 +8,30 @@ public class PlayerController : MonoBehaviour
     [Tooltip("Velocidad de traslación del personaje.")]
     public float speed = 6f;
 
-    [Tooltip("Suavizado o velocidad de giro hacia la dirección de movimiento.")]
+    [Tooltip("Multiplicador de velocidad al mantener Left Shift mientras se mueve.")]
+    public float runMultiplier = 1.6f;
+
+    [Tooltip("Suavizado o velocidad de giro hacia la dirección de la cámara.")]
     public float rotationSmooth = 12f;
 
-    [Header("Gravedad y Suelo")]
-    [Tooltip("Fuerza de la gravedad aplicada hacia abajo.")]
+    [Header("Salto y Gravedad")]
+    [Tooltip("Altura máxima del salto en metros.")]
+    public float jumpHeight = 1.5f;
+
+    [Tooltip("Fuerza de la gravedad aplicada hacia abajo (valor negativo).")]
     public float gravity = -9.81f;
+
+    [Tooltip("Margen de tiempo para poder saltar tras salir de un borde.")]
+    public float coyoteTime = 0.1f;
+
+    [Tooltip("Margen de tiempo para recordar la pulsación de salto antes de tocar el suelo.")]
+    public float jumpBufferTime = 0.1f;
 
     private CharacterController controller;
     private Vector3 verticalVelocity;
     private Camera mainCamera;
+    private float coyoteCounter;
+    private float jumpBufferCounter;
 
     private void Start()
     {
@@ -32,16 +46,25 @@ public class PlayerController : MonoBehaviour
             mainCamera = Camera.main;
         }
 
-        // 1. Detección de suelo: resetea la velocidad vertical si ya está en el suelo
-        if (controller.isGrounded && verticalVelocity.y < 0f)
+        // 1. Estabilizar isGrounded y actualizar coyote time
+        if (controller.isGrounded)
         {
-            // Pequeña fuerza negativa constante para mantener contacto con el suelo en pendientes o desniveles
-            verticalVelocity.y = -2f;
+            coyoteCounter = coyoteTime;
+            if (verticalVelocity.y < 0f)
+            {
+                // Pequeña fuerza negativa constante para evitar parpadeos de isGrounded
+                verticalVelocity.y = -2f;
+            }
+        }
+        else
+        {
+            coyoteCounter -= Time.deltaTime;
         }
 
-        // 2. Lectura de entrada WASD con Keyboard.current del nuevo Input System
+        // 2. Lectura de entrada WASD, correr (Left Shift) y salto (Space) con el nuevo Input System
         float horizontal = 0f;
         float vertical = 0f;
+        bool shiftPressed = false;
 
         if (Keyboard.current != null)
         {
@@ -49,6 +72,21 @@ public class PlayerController : MonoBehaviour
             if (Keyboard.current.sKey.isPressed) vertical -= 1f;
             if (Keyboard.current.aKey.isPressed) horizontal -= 1f;
             if (Keyboard.current.dKey.isPressed) horizontal += 1f;
+
+            shiftPressed = Keyboard.current.leftShiftKey.isPressed;
+
+            if (Keyboard.current.spaceKey.wasPressedThisFrame)
+            {
+                jumpBufferCounter = jumpBufferTime;
+            }
+            else
+            {
+                jumpBufferCounter -= Time.deltaTime;
+            }
+        }
+        else
+        {
+            jumpBufferCounter -= Time.deltaTime;
         }
 
         // 3. Calcular dirección relativa a la cámara y rotar hacia el yaw de la cámara
@@ -89,14 +127,23 @@ public class PlayerController : MonoBehaviour
             moveDirection = new Vector3(horizontal, 0f, vertical).normalized;
         }
 
-        // 4. Traslación horizontal
-        if (moveDirection.sqrMagnitude > 0.001f)
+        // 4. Salto con coyote time y jump buffer
+        if (coyoteCounter > 0f && jumpBufferCounter > 0f)
         {
-            controller.Move(moveDirection * speed * Time.deltaTime);
+            float negativeGravity = gravity < 0f ? gravity : -gravity;
+            verticalVelocity.y = Mathf.Sqrt(jumpHeight * -2f * negativeGravity);
+            coyoteCounter = 0f;
+            jumpBufferCounter = 0f;
         }
 
-        // 5. Aplicar aceleración por gravedad y desplazamiento vertical
+        // 5. Calcular velocidad horizontal (correr solo si se mueve) + gravedad y aplicar un único Move
+        bool isMoving = moveDirection.sqrMagnitude > 0.001f;
+        float currentSpeed = (isMoving && shiftPressed) ? speed * runMultiplier : speed;
+        Vector3 horizontalVelocity = isMoving ? moveDirection * currentSpeed : Vector3.zero;
+
         verticalVelocity.y += gravity * Time.deltaTime;
-        controller.Move(verticalVelocity * Time.deltaTime);
+
+        Vector3 totalVelocity = horizontalVelocity + verticalVelocity;
+        controller.Move(totalVelocity * Time.deltaTime);
     }
 }

@@ -24,15 +24,30 @@ public class ThirdPersonCamera : MonoBehaviour
     [Header("Límites y Suavizado")]
     public float minPitch = -30f;
     public float maxPitch = 60f;
-    public float smoothTime = 0.05f;
+
+    [Tooltip("Tiempo de suavizado cuando la cámara se acerca o aleja por una colisión.")]
+    public float collisionSmoothTime = 0.08f;
 
     [Header("Colisión")]
-    public float collisionRadius = 0.25f;
+    public float collisionRadius = 0.2f;
+    public float minCollisionDistance = 0.5f;
     public LayerMask collisionMask = ~0;
 
     private float yaw;
     private float pitch = 10f;
-    private Vector3 currentVelocity = Vector3.zero;
+    private float currentOffsetLength;
+    private float offsetLengthVelocity;
+    private bool ignoreNextMouseDelta;
+
+    private void Awake()
+    {
+        // Evitar que otro script de seguimiento compita por mover la cámara
+        CameraFollow legacyFollow = GetComponent<CameraFollow>();
+        if (legacyFollow != null)
+        {
+            legacyFollow.enabled = false;
+        }
+    }
 
     private void Start()
     {
@@ -45,12 +60,15 @@ public class ThirdPersonCamera : MonoBehaviour
             }
         }
 
+        Vector3 baseOffset = new Vector3(shoulderOffset, 0f, -distance);
+        currentOffsetLength = baseOffset.magnitude;
+
         if (target != null)
         {
             yaw = target.eulerAngles.y;
             Vector3 initialPivot = target.position + Vector3.up * pivotHeight;
             Quaternion initialRot = Quaternion.Euler(pitch, yaw, 0f);
-            transform.position = initialPivot + initialRot * new Vector3(shoulderOffset, 0f, -distance);
+            transform.position = initialPivot + initialRot * baseOffset;
             transform.rotation = initialRot;
         }
         else
@@ -62,7 +80,7 @@ public class ThirdPersonCamera : MonoBehaviour
         CreateCrosshair();
     }
 
-    private void Update()
+    private void LateUpdate()
     {
         // Control de bloqueo de cursor con Escape y clic izquierdo
         if (Keyboard.current != null && Keyboard.current.escapeKey.wasPressedThisFrame)
@@ -74,51 +92,55 @@ public class ThirdPersonCamera : MonoBehaviour
             LockCursor();
         }
 
-        // Girar cámara solo mientras el cursor esté bloqueado
+        // Rotación únicamente por entrada de ratón (Mouse.current.delta ya es independiente del framerate)
         if (Cursor.lockState == CursorLockMode.Locked && Mouse.current != null)
         {
-            Vector2 delta = Mouse.current.delta.ReadValue();
-            yaw += delta.x * sensitivity;
-            pitch -= delta.y * sensitivity;
-            pitch = Mathf.Clamp(pitch, minPitch, maxPitch);
+            if (ignoreNextMouseDelta)
+            {
+                ignoreNextMouseDelta = false;
+            }
+            else
+            {
+                Vector2 delta = Mouse.current.delta.ReadValue();
+                yaw += delta.x * sensitivity;
+                pitch -= delta.y * sensitivity;
+                pitch = Mathf.Clamp(pitch, minPitch, maxPitch);
+            }
         }
-    }
 
-    private void LateUpdate()
-    {
         if (target == null) return;
 
+        // El pivote sigue al jugador sin retraso propio para evitar temblores
         Vector3 pivot = target.position + Vector3.up * pivotHeight;
         Quaternion rotation = Quaternion.Euler(pitch, yaw, 0f);
 
-        Vector3 desiredLocalOffset = new Vector3(shoulderOffset, 0f, -distance);
-        Vector3 desiredPosition = pivot + rotation * desiredLocalOffset;
+        Vector3 localOffset = new Vector3(shoulderOffset, 0f, -distance);
+        float desiredOffsetLength = localOffset.magnitude;
+        Vector3 offsetDirection = (desiredOffsetLength > 0.001f)
+            ? (rotation * localOffset) / desiredOffsetLength
+            : -transform.forward;
 
-        // Colisión con paredes usando SphereCast desde el pivote hacia la posición deseada
-        Vector3 toCamera = desiredPosition - pivot;
-        float desiredDistance = toCamera.magnitude;
-        Vector3 finalTargetPosition = desiredPosition;
+        // Colisión contra paredes ignorando triggers y los colliders del propio jugador
+        float targetOffsetLength = desiredOffsetLength;
 
-        if (desiredDistance > 0.001f)
+        if (desiredOffsetLength > 0.001f)
         {
-            Vector3 direction = toCamera / desiredDistance;
             RaycastHit[] hits = Physics.SphereCastAll(
                 pivot,
                 collisionRadius,
-                direction,
-                desiredDistance,
+                offsetDirection,
+                desiredOffsetLength,
                 collisionMask,
                 QueryTriggerInteraction.Ignore
             );
 
-            float closestDistance = desiredDistance;
+            float closestDistance = desiredOffsetLength;
             bool hitWall = false;
 
             foreach (RaycastHit hit in hits)
             {
                 if (hit.collider == null) continue;
 
-                // Ignorar al propio jugador y sus hijos (ej. arma en la mano)
                 if (hit.collider.transform == target || hit.collider.transform.IsChildOf(target))
                 {
                     continue;
@@ -133,12 +155,19 @@ public class ThirdPersonCamera : MonoBehaviour
 
             if (hitWall)
             {
-                float safeDistance = Mathf.Max(0.2f, closestDistance);
-                finalTargetPosition = pivot + direction * safeDistance;
+                targetOffsetLength = Mathf.Clamp(closestDistance, minCollisionDistance, desiredOffsetLength);
             }
         }
 
-        transform.position = Vector3.SmoothDamp(transform.position, finalTargetPosition, ref currentVelocity, smoothTime);
+        // Suavizar únicamente el cambio de distancia por colisión
+        currentOffsetLength = Mathf.SmoothDamp(
+            currentOffsetLength,
+            targetOffsetLength,
+            ref offsetLengthVelocity,
+            collisionSmoothTime
+        );
+
+        transform.position = pivot + offsetDirection * currentOffsetLength;
         transform.rotation = rotation;
     }
 
@@ -146,6 +175,7 @@ public class ThirdPersonCamera : MonoBehaviour
     {
         Cursor.lockState = CursorLockMode.Locked;
         Cursor.visible = false;
+        ignoreNextMouseDelta = true;
     }
 
     private void UnlockCursor()
