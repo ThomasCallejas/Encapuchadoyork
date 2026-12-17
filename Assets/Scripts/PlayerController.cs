@@ -5,27 +5,36 @@ using UnityEngine.InputSystem;
 public class PlayerController : MonoBehaviour
 {
     [Header("Movimiento")]
+    [Range(1f, 20f)]
     [Tooltip("Velocidad de traslación del personaje.")]
     public float speed = 6f;
 
+    [Range(1f, 3f)]
     [Tooltip("Multiplicador de velocidad al mantener Left Shift mientras se mueve.")]
     public float runMultiplier = 1.6f;
 
-    [Tooltip("Suavizado o velocidad de giro hacia la dirección de la cámara.")]
-    public float rotationSmooth = 12f;
+    [Range(1f, 30f)]
+    [Tooltip("Velocidad de giro suave hacia el yaw de la cámara.")]
+    public float rotationSpeed = 14f;
 
     [Header("Salto y Gravedad")]
+    [Range(0.3f, 5f)]
     [Tooltip("Altura máxima del salto en metros.")]
     public float jumpHeight = 1.5f;
 
+    [Range(-30f, -1f)]
     [Tooltip("Fuerza de la gravedad aplicada hacia abajo (valor negativo).")]
     public float gravity = -9.81f;
 
+    [Range(0f, 0.4f)]
     [Tooltip("Margen de tiempo para poder saltar tras salir de un borde.")]
     public float coyoteTime = 0.1f;
 
+    [Range(0f, 0.4f)]
     [Tooltip("Margen de tiempo para recordar la pulsación de salto antes de tocar el suelo.")]
     public float jumpBufferTime = 0.1f;
+
+    public bool IsRunning { get; private set; }
 
     private CharacterController controller;
     private Vector3 verticalVelocity;
@@ -52,7 +61,6 @@ public class PlayerController : MonoBehaviour
             coyoteCounter = coyoteTime;
             if (verticalVelocity.y < 0f)
             {
-                // Pequeña fuerza negativa constante para evitar parpadeos de isGrounded
                 verticalVelocity.y = -2f;
             }
         }
@@ -61,7 +69,7 @@ public class PlayerController : MonoBehaviour
             coyoteCounter -= Time.deltaTime;
         }
 
-        // 2. Lectura de entrada WASD, correr (Left Shift) y salto (Space) con el nuevo Input System
+        // 2. Lectura de entrada WASD, correr (Left Shift) y salto (Space)
         float horizontal = 0f;
         float vertical = 0f;
         bool shiftPressed = false;
@@ -89,7 +97,7 @@ public class PlayerController : MonoBehaviour
             jumpBufferCounter -= Time.deltaTime;
         }
 
-        // 3. Calcular dirección relativa a la cámara y rotar hacia el yaw de la cámara
+        // 3. Calcular dirección relativa a la cámara y rotar suavemente hacia su yaw
         Vector3 moveDirection = Vector3.zero;
 
         if (mainCamera != null)
@@ -118,9 +126,8 @@ public class PlayerController : MonoBehaviour
 
             moveDirection = (camForward * vertical + camRight * horizontal).normalized;
 
-            // Rotación suave para mirar siempre hacia el yaw de la cámara
             Quaternion targetRotation = Quaternion.LookRotation(camForward, Vector3.up);
-            transform.rotation = Quaternion.Slerp(transform.rotation, targetRotation, rotationSmooth * Time.deltaTime);
+            transform.rotation = Quaternion.Slerp(transform.rotation, targetRotation, rotationSpeed * Time.deltaTime);
         }
         else
         {
@@ -136,9 +143,11 @@ public class PlayerController : MonoBehaviour
             jumpBufferCounter = 0f;
         }
 
-        // 5. Calcular velocidad horizontal (correr solo si se mueve) + gravedad y aplicar un único Move
+        // 5. Velocidad horizontal + gravedad y desplazamiento único
         bool isMoving = moveDirection.sqrMagnitude > 0.001f;
-        float currentSpeed = (isMoving && shiftPressed) ? speed * runMultiplier : speed;
+        IsRunning = isMoving && shiftPressed;
+
+        float currentSpeed = IsRunning ? speed * runMultiplier : speed;
         Vector3 horizontalVelocity = isMoving ? moveDirection * currentSpeed : Vector3.zero;
 
         verticalVelocity.y += gravity * Time.deltaTime;
