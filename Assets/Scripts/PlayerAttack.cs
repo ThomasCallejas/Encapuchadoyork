@@ -53,9 +53,17 @@ public class PlayerAttack : MonoBehaviour
             nextAttackTime = Time.time + tool.cooldown;
             Debug.Log($"Disparo con {tool.toolName}, daño {tool.damage}");
 
-            // Instanciar a 1 metro delante y 1 metro de altura respecto al jugador con su rotación
-            Vector3 spawnPosition = transform.position + transform.forward * 1f + Vector3.up * 1f;
-            GameObject spawnedProjectile = Instantiate(tool.projectilePrefab, spawnPosition, transform.rotation);
+            // Instanciar a 1 metro delante y 1.2 metros de altura respecto al jugador, apuntando al centro de la pantalla
+            Vector3 spawnPosition = transform.position + transform.forward * 1f + Vector3.up * 1.2f;
+            Vector3 aimPoint = GetAimPoint(spawnPosition);
+            Vector3 shootDirection = (aimPoint - spawnPosition).normalized;
+            if (shootDirection.sqrMagnitude < 0.0001f)
+            {
+                shootDirection = transform.forward;
+            }
+
+            Quaternion spawnRotation = Quaternion.LookRotation(shootDirection);
+            GameObject spawnedProjectile = Instantiate(tool.projectilePrefab, spawnPosition, spawnRotation);
 
             Projectile projectileScript = spawnedProjectile.GetComponent<Projectile>();
             if (projectileScript != null)
@@ -101,6 +109,47 @@ public class PlayerAttack : MonoBehaviour
                 targetHealth.TakeDamage(currentDamage);
             }
         }
+    }
+
+    private Vector3 GetAimPoint(Vector3 fallbackOrigin)
+    {
+        const float maxAimDistance = 60f;
+        Camera mainCam = Camera.main;
+
+        if (mainCam == null)
+        {
+            return fallbackOrigin + transform.forward * maxAimDistance;
+        }
+
+        Ray aimRay = mainCam.ViewportPointToRay(new Vector3(0.5f, 0.5f, 0f));
+        RaycastHit[] hits = Physics.RaycastAll(
+            aimRay,
+            maxAimDistance,
+            Physics.DefaultRaycastLayers,
+            QueryTriggerInteraction.Ignore
+        );
+
+        float closestDistance = maxAimDistance;
+        Vector3 closestPoint = aimRay.GetPoint(maxAimDistance);
+
+        foreach (RaycastHit hit in hits)
+        {
+            if (hit.collider == null) continue;
+
+            // Ignorar los colliders del propio jugador
+            if (hit.collider.transform == transform || hit.collider.transform.IsChildOf(transform))
+            {
+                continue;
+            }
+
+            if (hit.distance < closestDistance)
+            {
+                closestDistance = hit.distance;
+                closestPoint = hit.point;
+            }
+        }
+
+        return closestPoint;
     }
 
     private void OnDrawGizmosSelected()
