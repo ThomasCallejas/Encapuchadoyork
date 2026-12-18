@@ -27,7 +27,7 @@ public class EnemyChase : MonoBehaviour
         }
 
         // Buscar al jugador al empezar sin usar tags
-        targetPlayer = Object.FindFirstObjectByType<PlayerController>();
+        targetPlayer = Object.FindAnyObjectByType<PlayerController>();
     }
 
     private void Update()

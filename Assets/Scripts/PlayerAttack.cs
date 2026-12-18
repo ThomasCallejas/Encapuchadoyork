@@ -29,7 +29,7 @@ public class PlayerAttack : MonoBehaviour
 
     private void Update()
     {
-        if (Mouse.current == null) return;
+        if (Mouse.current == null || Cursor.lockState != CursorLockMode.Locked) return;
 
         if (Mouse.current.leftButton.wasPressedThisFrame && Time.time >= nextAttackTime)
         {
