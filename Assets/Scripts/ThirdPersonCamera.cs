@@ -152,6 +152,11 @@ public class ThirdPersonCamera : MonoBehaviour
 
         if (target != null)
         {
+            if (target.root != target)
+            {
+                Debug.LogWarning($"ThirdPersonCamera: target '{target.name}' tiene un root distinto ('{target.root.name}').");
+            }
+
             targetYaw = target.eulerAngles.y;
             currentYaw = targetYaw;
             Vector3 initialPivot = target.position + Vector3.up * pivotHeight;
@@ -227,13 +232,12 @@ public class ThirdPersonCamera : MonoBehaviour
 
         if (target == null) return;
 
-        Transform playerRoot = target.root;
         Quaternion rotation = Quaternion.Euler(currentPitch, currentYaw, 0f);
 
         // CAPA 0: Asegurar que el pivote esté en espacio libre antes del cast
         Vector3 chestOrigin = target.position + Vector3.up * Mathf.Min(1.0f, pivotHeight);
         Vector3 desiredPivot = target.position + Vector3.up * pivotHeight;
-        Vector3 pivot = ResolveFreePivot(chestOrigin, desiredPivot, playerRoot);
+        Vector3 pivot = ResolveFreePivot(chestOrigin, desiredPivot);
 
         Vector3 localOffset = new Vector3(shoulderOffset, 0f, -distance);
         float desiredOffsetLength = Mathf.Max(localOffset.magnitude, minDistanceToPivot);
@@ -257,7 +261,7 @@ public class ThirdPersonCamera : MonoBehaviour
 
         foreach (RaycastHit hit in sphereHits)
         {
-            if (hit.collider == null || hit.collider.transform.root == playerRoot)
+            if (IsPlayerCollider(hit.collider))
             {
                 continue;
             }
@@ -314,7 +318,7 @@ public class ThirdPersonCamera : MonoBehaviour
 
             foreach (RaycastHit hit in lineHits)
             {
-                if (hit.collider == null || hit.collider.transform.root == playerRoot)
+                if (IsPlayerCollider(hit.collider))
                 {
                     continue;
                 }
@@ -337,7 +341,7 @@ public class ThirdPersonCamera : MonoBehaviour
         }
 
         // CAPA 3 (c): Empuje de salida con OverlapSphere + ComputePenetration (hasta 3 iteraciones)
-        finalPosition = DepenetratePosition(finalPosition, playerRoot);
+        finalPosition = DepenetratePosition(finalPosition);
 
         // Garantizar distancia mínima respecto al pivote sin volver a meterla en un muro
         Vector3 fromPivotFinal = finalPosition - pivot;
@@ -346,11 +350,11 @@ public class ThirdPersonCamera : MonoBehaviour
         {
             Vector3 pushOutDir = (distFromPivot > 0.001f) ? (fromPivotFinal / distFromPivot) : offsetDirection;
             Vector3 nudgedPos = pivot + pushOutDir * minDistanceToPivot;
-            finalPosition = DepenetratePosition(nudgedPos, playerRoot);
+            finalPosition = DepenetratePosition(nudgedPos);
         }
 
         // CAPA 4 (d): Protección de suelo y techo + límite duro Y >= target.position.y + 0.3
-        finalPosition = ClampFloorAndCeiling(finalPosition, pivot, playerRoot);
+        finalPosition = ClampFloorAndCeiling(finalPosition, pivot);
 
         float hardMinY = target.position.y + 0.3f;
         if (finalPosition.y < hardMinY)
@@ -382,10 +386,25 @@ public class ThirdPersonCamera : MonoBehaviour
         transform.rotation = rotation;
     }
 
-    private Vector3 ResolveFreePivot(Vector3 safeOrigin, Vector3 desiredPivot, Transform playerRoot)
+    private bool IsPlayerCollider(Collider c)
+    {
+        if (c == null)
+        {
+            return true;
+        }
+
+        if (target != null && (c.transform == target || c.transform.IsChildOf(target)))
+        {
+            return true;
+        }
+
+        return c.GetComponentInParent<PlayerController>() != null;
+    }
+
+    private Vector3 ResolveFreePivot(Vector3 safeOrigin, Vector3 desiredPivot)
     {
         float checkRadius = Mathf.Min(collisionRadius * 0.6f, 0.22f);
-        if (!IsPointBlockedByMap(desiredPivot, checkRadius, playerRoot))
+        if (!IsPointBlockedByMap(desiredPivot, checkRadius))
         {
             return desiredPivot;
         }
@@ -395,7 +414,7 @@ public class ThirdPersonCamera : MonoBehaviour
         {
             float t = 1f - (step / 4f);
             Vector3 candidate = Vector3.Lerp(safeOrigin, desiredPivot, t);
-            if (!IsPointBlockedByMap(candidate, checkRadius, playerRoot))
+            if (!IsPointBlockedByMap(candidate, checkRadius))
             {
                 return candidate;
             }
@@ -404,9 +423,9 @@ public class ThirdPersonCamera : MonoBehaviour
         return safeOrigin;
     }
 
-    private bool IsPointBlockedByMap(Vector3 point, float radius, Transform playerRoot)
+    private bool IsPointBlockedByMap(Vector3 point, float radius)
     {
-        // Physics.CheckSphere rápido cuando las capas están separadas; filtramos además por playerRoot
+        // Physics.CheckSphere rápido cuando las capas están separadas; filtramos además con IsPlayerCollider
         if (!Physics.CheckSphere(point, radius, collisionMask, QueryTriggerInteraction.Ignore))
         {
             return false;
@@ -415,7 +434,7 @@ public class ThirdPersonCamera : MonoBehaviour
         Collider[] hits = Physics.OverlapSphere(point, radius, collisionMask, QueryTriggerInteraction.Ignore);
         foreach (Collider col in hits)
         {
-            if (col != null && col != probeCollider && col.transform.root != playerRoot)
+            if (col != probeCollider && !IsPlayerCollider(col))
             {
                 return true;
             }
@@ -423,7 +442,7 @@ public class ThirdPersonCamera : MonoBehaviour
         return false;
     }
 
-    private Vector3 DepenetratePosition(Vector3 position, Transform playerRoot)
+    private Vector3 DepenetratePosition(Vector3 position)
     {
         if (probeCollider == null) return position;
 
@@ -442,7 +461,7 @@ public class ThirdPersonCamera : MonoBehaviour
             bool moved = false;
             foreach (Collider col in overlaps)
             {
-                if (col == null || col == probeCollider || col.transform.root == playerRoot)
+                if (col == probeCollider || IsPlayerCollider(col))
                 {
                     continue;
                 }
@@ -467,7 +486,7 @@ public class ThirdPersonCamera : MonoBehaviour
         return position;
     }
 
-    private Vector3 ClampFloorAndCeiling(Vector3 candidatePos, Vector3 pivot, Transform playerRoot)
+    private Vector3 ClampFloorAndCeiling(Vector3 candidatePos, Vector3 pivot)
     {
         // Raycast hacia abajo para suelo
         float downStartY = Mathf.Max(candidatePos.y + 0.5f, pivot.y);
@@ -487,7 +506,7 @@ public class ThirdPersonCamera : MonoBehaviour
 
         foreach (RaycastHit hit in groundHits)
         {
-            if (hit.collider == null || hit.collider == probeCollider || hit.collider.transform.root == playerRoot)
+            if (hit.collider == probeCollider || IsPlayerCollider(hit.collider))
             {
                 continue;
             }
@@ -532,7 +551,7 @@ public class ThirdPersonCamera : MonoBehaviour
 
         foreach (RaycastHit hit in ceilingHits)
         {
-            if (hit.collider == null || hit.collider == probeCollider || hit.collider.transform.root == playerRoot)
+            if (hit.collider == probeCollider || IsPlayerCollider(hit.collider))
             {
                 continue;
             }
